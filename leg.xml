@@ -1,0 +1,700 @@
+<mujoco model="hexapod_physics">
+
+    <!--
+      Physics model reconstructed from the supplied hexapod archive.
+
+      Coordinate convention kept compatible with the user's current model:
+        +X = forward, +Y = left, +Z = up.
+
+      Archive-derived geometry:
+        coxa = 51 mm, femur = 65 mm, tibia = 121 mm
+        body->coxa pivot positions from BODY_X/BODY_Y
+
+      Archive-derived known mass:
+        printed parts from current G-code + 18 x 55 g MG996R = 1.574300639 kg
+
+      IMPORTANT: the archive names the battery/electronics/hardware but does not
+      provide their measured mass. One explicit 0.55 kg central payload estimate
+      is therefore added below. If the real robot is weighed, replace ONLY
+      payload_estimate mass with: real_total_mass - 1.574300639.
+
+      q1/q2/q3 in this model are GEOMETRIC joint angles. The firmware's 14 deg
+      femur offset, 23 deg tibia offset, and per-leg CAL values are servo-command
+      coordinate conversions; they are stored in <custom> and used to derive
+      the geometric joint limits, but should be applied in Python only when
+      converting geometric angles to real servo commands.
+    -->
+
+    <compiler angle="degree" autolimits="true" inertiafromgeom="true"/>
+
+    <option
+        timestep="0.002"
+        gravity="0 0 -9.81"
+        integrator="implicitfast"
+        solver="Newton"
+        cone="elliptic"
+    />
+
+    <statistic center="0 0 0.07" extent="0.45"/>
+
+    <visual>
+        <headlight ambient="0.25 0.25 0.25" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2"/>
+    </visual>
+
+    <custom>
+        <numeric name="coxa_length_mm" data="51"/>
+        <numeric name="femur_length_mm" data="65"/>
+        <numeric name="tibia_length_mm" data="121"/>
+        <numeric name="femur_servo_offset_deg" data="14"/>
+        <numeric name="tibia_servo_offset_deg" data="23"/>
+        <numeric name="servo_stall_torque_nm_6v" data="1.0787315"/>
+        <numeric name="servo_speed_rad_s_6v" data="7.4799825"/>
+        <numeric name="servo_running_current_a" data="0.5 0.9"/>
+        <numeric name="servo_stall_current_a" data="2.5"/>
+        <numeric name="sbec_limit_a" data="20"/>
+        <numeric name="firmware_control_period_s" data="0.02"/>
+        <numeric name="archive_known_mass_kg" data="1.574300639"/>
+        <numeric name="payload_estimate_kg" data="0.55"/>
+        <numeric name="cal_FL_deg" data="-3 0 -1"/>
+        <numeric name="cal_ML_deg" data="-2 0 -3"/>
+        <numeric name="cal_BL_deg" data="-3 -1 -2"/>
+        <numeric name="cal_FR_deg" data="2 4 0"/>
+        <numeric name="cal_MR_deg" data="-1 -2 -3"/>
+        <numeric name="cal_BR_deg" data="-1 0 -3"/>
+        <numeric name="home_FL_mm" data="82 82 -80"/>
+        <numeric name="home_ML_mm" data="0 116 -80"/>
+        <numeric name="home_BL_mm" data="-82 82 -80"/>
+        <numeric name="home_FR_mm" data="82 -82 -80"/>
+        <numeric name="home_MR_mm" data="0 -116 -80"/>
+        <numeric name="home_BR_mm" data="-82 -82 -80"/>
+    </custom>
+
+    <worldbody>
+        <light name="light" pos="0 0 1.5" dir="0 0 -1" diffuse="1 1 1"/>
+
+        <!-- Floor friction is NOT specified by the archive. 0.9 is a practical
+             starting estimate for the TPU foot bumper on a normal indoor floor. -->
+        <geom
+            name="floor"
+            type="plane"
+            pos="0 0 0"
+            size="2 2 0.1"
+            friction="0.9 0.01 0.0001"
+            condim="4"
+            rgba="0.65 0.65 0.65 1"
+        />
+
+        <!-- qpos0 is authored in the real neutral/home geometry. The body height
+             86 mm puts the ~7 mm foot collision sphere approximately on the floor. -->
+        <body name="body" pos="0 0 0.086">
+            <freejoint name="body_free"/>
+
+            <!-- Conservative body collision envelope from the STL plate bounds:
+                 X = +/-94 mm, Y = +/-52 mm, Z ~= -15.5..+19 mm.
+                 It is massless; physical mass is distributed by the geoms below. -->
+            <geom
+                name="body_collision"
+                type="box"
+                pos="0 0 0.00175"
+                size="0.094 0.052 0.01725"
+                mass="0"
+                friction="0.5 0.005 0.0001"
+                rgba="0.25 0.25 0.25 0.20"
+            />
+
+            <!-- Printed body mass from current G-code. Collision disabled on these
+                 mass geoms so the conservative body_collision is the only shell. -->
+            <geom name="bottom_plate_mass" type="box" pos="0 0 -0.014"
+                  size="0.094 0.052 0.0015" mass="0.016784567"
+                  contype="0" conaffinity="0" rgba="0.35 0.35 0.35 1"/>
+            <geom name="top_plate_mass" type="box" pos="0 0 0.01575"
+                  size="0.094 0.052 0.00325" mass="0.028612755"
+                  contype="0" conaffinity="0" rgba="0.42 0.42 0.42 1"/>
+            <geom name="body_print_misc_mass" type="box" pos="0 0 0"
+                  size="0.060 0.035 0.012" mass="0.036231321"
+                  contype="0" conaffinity="0" group="3" rgba="0.2 0.5 0.2 0.15"/>
+
+            <!-- Only deliberately estimated mass in the model: battery + Arduino +
+                 SBEC + receiver + wiring + screws/nuts/bearings not numerically
+                 weighed in the archive. Replace 0.55 after weighing the real robot. -->
+            <geom name="payload_estimate" type="box" pos="0 0 0.006"
+                  size="0.070 0.040 0.012" mass="0.55"
+                  contype="0" conaffinity="0" group="3" rgba="0.1 0.7 0.2 0.12"/>
+
+            <!-- FL: coxa-servo + printed servo mount/bearing center, fixed to body -->
+            <geom name="mass_servo_q1_front_left" type="box"
+                  pos="0.1104 0.0584 0" euler="0 0 45"
+                  size="0.02035 0.00985 0.02145" mass="0.066922757"
+                  contype="0" conaffinity="0" rgba="0.08 0.08 0.08 1"/>
+
+            <!-- ML: coxa-servo + printed servo mount/bearing center, fixed to body -->
+            <geom name="mass_servo_q1_middle_left" type="box"
+                  pos="0.0000 0.0908 0" euler="0 0 90"
+                  size="0.02035 0.00985 0.02145" mass="0.066922757"
+                  contype="0" conaffinity="0" rgba="0.08 0.08 0.08 1"/>
+
+            <!-- BL: coxa-servo + printed servo mount/bearing center, fixed to body -->
+            <geom name="mass_servo_q1_back_left" type="box"
+                  pos="-0.1104 0.0584 0" euler="0 0 135"
+                  size="0.02035 0.00985 0.02145" mass="0.066922757"
+                  contype="0" conaffinity="0" rgba="0.08 0.08 0.08 1"/>
+
+            <!-- FR: coxa-servo + printed servo mount/bearing center, fixed to body -->
+            <geom name="mass_servo_q1_front_right" type="box"
+                  pos="0.1104 -0.0584 0" euler="0 0 -45"
+                  size="0.02035 0.00985 0.02145" mass="0.066922757"
+                  contype="0" conaffinity="0" rgba="0.08 0.08 0.08 1"/>
+
+            <!-- MR: coxa-servo + printed servo mount/bearing center, fixed to body -->
+            <geom name="mass_servo_q1_middle_right" type="box"
+                  pos="0.0000 -0.0908 0" euler="0 0 -90"
+                  size="0.02035 0.00985 0.02145" mass="0.066922757"
+                  contype="0" conaffinity="0" rgba="0.08 0.08 0.08 1"/>
+
+            <!-- BR: coxa-servo + printed servo mount/bearing center, fixed to body -->
+            <geom name="mass_servo_q1_back_right" type="box"
+                  pos="-0.1104 -0.0584 0" euler="0 0 -135"
+                  size="0.02035 0.00985 0.02145" mass="0.066922757"
+                  contype="0" conaffinity="0" rgba="0.08 0.08 0.08 1"/>
+
+            <!-- ============================================================ -->
+            <!-- FL / front_left -->
+            <!-- ============================================================ -->
+            <body name="coxa_front_left" pos="0.1104 0.0584 0" euler="0 0 45">
+                <joint
+                    name="q1_front_left"
+                    type="hinge"
+                    axis="0 0 1"
+                    ref="0"
+                    limited="true"
+                    range="-90 90"
+                />
+
+                <!-- Coxa collision envelope. Servo/mount mass sits at distal pivot. -->
+                <geom name="coxa_collision_FL" type="capsule"
+                      fromto="0 0 0  0.051 0 0" size="0.014" mass="0"
+                      friction="0.45 0.003 0.0001" rgba="0.55 0.55 0.58 1"/>
+                <geom name="mass_servo_q2_front_left" type="box"
+                      pos="0.051 0 0" size="0.02035 0.00985 0.02145"
+                      mass="0.066922757" contype="0" conaffinity="0"
+                      rgba="0.08 0.08 0.08 1"/>
+
+                <!-- Authored at home q2/femur geometry; ref makes qpos itself remain
+                     the geometric femur angle used by the user's IK. -->
+                <body name="femur_front_left" pos="0.051 0 0" euler="0 -38.204287 0">
+                    <joint
+                        name="q2_front_left"
+                        type="hinge"
+                        axis="0 -1 0"
+                        ref="38.204287"
+                        limited="true"
+                        range="-104 76"
+                    />
+
+                    <geom name="femur_collision_FL" type="capsule"
+                          fromto="0 0 0  0.065 0 0" size="0.017"
+                          mass="0.017519738"
+                          friction="0.45 0.003 0.0001" rgba="0.60 0.60 0.63 1"/>
+                    <geom name="mass_servo_q3_front_left" type="box"
+                          pos="0.065 0 0" size="0.02035 0.00985 0.02145"
+                          mass="0.066922757" contype="0" conaffinity="0"
+                          rgba="0.08 0.08 0.08 1"/>
+
+                    <body name="tibia_front_left" pos="0.065 0 0" euler="0 121.613617 0">
+                        <joint
+                            name="q3_front_left"
+                            type="hinge"
+                            axis="0 -1 0"
+                            ref="-121.613617"
+                            limited="true"
+                            range="-156 24"
+                        />
+
+                        <!-- Tibia mass split into proximal structure and foot assembly
+                             for a more realistic COM than one uniform capsule. -->
+                        <geom name="tibia_collision_FL" type="capsule"
+                              fromto="0 0 0  0.114 0 0" size="0.012"
+                              mass="0.023931751"
+                              friction="0.45 0.003 0.0001" rgba="0.62 0.62 0.65 1"/>
+
+                        <!-- The sphere center is 7 mm before the 121 mm kinematic toe
+                             point, so its distal surface is approximately at 121 mm. -->
+                        <geom name="foot_collision_FL" type="sphere"
+                              pos="0.114 0 0" size="0.007" mass="0.006558906"
+                              friction="1.0 0.015 0.0002" condim="4"
+                              rgba="0.12 0.12 0.12 1"/>
+
+                        <site name="foot_front_left" pos="0.121 0 0" size="0.004" rgba="0 0.8 0 1"/>
+                        <site name="contact_front_left" type="sphere" pos="0.114 0 0" size="0.008" rgba="0 0 0 0"/>
+                    </body>
+                </body>
+            </body>
+
+            <!-- ============================================================ -->
+            <!-- ML / middle_left -->
+            <!-- ============================================================ -->
+            <body name="coxa_middle_left" pos="0.0000 0.0908 0" euler="0 0 90">
+                <joint
+                    name="q1_middle_left"
+                    type="hinge"
+                    axis="0 0 1"
+                    ref="0"
+                    limited="true"
+                    range="-90 90"
+                />
+
+                <!-- Coxa collision envelope. Servo/mount mass sits at distal pivot. -->
+                <geom name="coxa_collision_ML" type="capsule"
+                      fromto="0 0 0  0.051 0 0" size="0.014" mass="0"
+                      friction="0.45 0.003 0.0001" rgba="0.55 0.55 0.58 1"/>
+                <geom name="mass_servo_q2_middle_left" type="box"
+                      pos="0.051 0 0" size="0.02035 0.00985 0.02145"
+                      mass="0.066922757" contype="0" conaffinity="0"
+                      rgba="0.08 0.08 0.08 1"/>
+
+                <!-- Authored at home q2/femur geometry; ref makes qpos itself remain
+                     the geometric femur angle used by the user's IK. -->
+                <body name="femur_middle_left" pos="0.051 0 0" euler="0 -38.200186 0">
+                    <joint
+                        name="q2_middle_left"
+                        type="hinge"
+                        axis="0 -1 0"
+                        ref="38.200186"
+                        limited="true"
+                        range="-104 76"
+                    />
+
+                    <geom name="femur_collision_ML" type="capsule"
+                          fromto="0 0 0  0.065 0 0" size="0.017"
+                          mass="0.017519738"
+                          friction="0.45 0.003 0.0001" rgba="0.60 0.60 0.63 1"/>
+                    <geom name="mass_servo_q3_middle_left" type="box"
+                          pos="0.065 0 0" size="0.02035 0.00985 0.02145"
+                          mass="0.066922757" contype="0" conaffinity="0"
+                          rgba="0.08 0.08 0.08 1"/>
+
+                    <body name="tibia_middle_left" pos="0.065 0 0" euler="0 121.594448 0">
+                        <joint
+                            name="q3_middle_left"
+                            type="hinge"
+                            axis="0 -1 0"
+                            ref="-121.594448"
+                            limited="true"
+                            range="-154 26"
+                        />
+
+                        <!-- Tibia mass split into proximal structure and foot assembly
+                             for a more realistic COM than one uniform capsule. -->
+                        <geom name="tibia_collision_ML" type="capsule"
+                              fromto="0 0 0  0.114 0 0" size="0.012"
+                              mass="0.023931751"
+                              friction="0.45 0.003 0.0001" rgba="0.62 0.62 0.65 1"/>
+
+                        <!-- The sphere center is 7 mm before the 121 mm kinematic toe
+                             point, so its distal surface is approximately at 121 mm. -->
+                        <geom name="foot_collision_ML" type="sphere"
+                              pos="0.114 0 0" size="0.007" mass="0.006558906"
+                              friction="1.0 0.015 0.0002" condim="4"
+                              rgba="0.12 0.12 0.12 1"/>
+
+                        <site name="foot_middle_left" pos="0.121 0 0" size="0.004" rgba="0 0.8 0 1"/>
+                        <site name="contact_middle_left" type="sphere" pos="0.114 0 0" size="0.008" rgba="0 0 0 0"/>
+                    </body>
+                </body>
+            </body>
+
+            <!-- ============================================================ -->
+            <!-- BL / back_left -->
+            <!-- ============================================================ -->
+            <body name="coxa_back_left" pos="-0.1104 0.0584 0" euler="0 0 135">
+                <joint
+                    name="q1_back_left"
+                    type="hinge"
+                    axis="0 0 1"
+                    ref="0"
+                    limited="true"
+                    range="-90 90"
+                />
+
+                <!-- Coxa collision envelope. Servo/mount mass sits at distal pivot. -->
+                <geom name="coxa_collision_BL" type="capsule"
+                      fromto="0 0 0  0.051 0 0" size="0.014" mass="0"
+                      friction="0.45 0.003 0.0001" rgba="0.55 0.55 0.58 1"/>
+                <geom name="mass_servo_q2_back_left" type="box"
+                      pos="0.051 0 0" size="0.02035 0.00985 0.02145"
+                      mass="0.066922757" contype="0" conaffinity="0"
+                      rgba="0.08 0.08 0.08 1"/>
+
+                <!-- Authored at home q2/femur geometry; ref makes qpos itself remain
+                     the geometric femur angle used by the user's IK. -->
+                <body name="femur_back_left" pos="0.051 0 0" euler="0 -38.204287 0">
+                    <joint
+                        name="q2_back_left"
+                        type="hinge"
+                        axis="0 -1 0"
+                        ref="38.204287"
+                        limited="true"
+                        range="-103 77"
+                    />
+
+                    <geom name="femur_collision_BL" type="capsule"
+                          fromto="0 0 0  0.065 0 0" size="0.017"
+                          mass="0.017519738"
+                          friction="0.45 0.003 0.0001" rgba="0.60 0.60 0.63 1"/>
+                    <geom name="mass_servo_q3_back_left" type="box"
+                          pos="0.065 0 0" size="0.02035 0.00985 0.02145"
+                          mass="0.066922757" contype="0" conaffinity="0"
+                          rgba="0.08 0.08 0.08 1"/>
+
+                    <body name="tibia_back_left" pos="0.065 0 0" euler="0 121.613617 0">
+                        <joint
+                            name="q3_back_left"
+                            type="hinge"
+                            axis="0 -1 0"
+                            ref="-121.613617"
+                            limited="true"
+                            range="-155 25"
+                        />
+
+                        <!-- Tibia mass split into proximal structure and foot assembly
+                             for a more realistic COM than one uniform capsule. -->
+                        <geom name="tibia_collision_BL" type="capsule"
+                              fromto="0 0 0  0.114 0 0" size="0.012"
+                              mass="0.023931751"
+                              friction="0.45 0.003 0.0001" rgba="0.62 0.62 0.65 1"/>
+
+                        <!-- The sphere center is 7 mm before the 121 mm kinematic toe
+                             point, so its distal surface is approximately at 121 mm. -->
+                        <geom name="foot_collision_BL" type="sphere"
+                              pos="0.114 0 0" size="0.007" mass="0.006558906"
+                              friction="1.0 0.015 0.0002" condim="4"
+                              rgba="0.12 0.12 0.12 1"/>
+
+                        <site name="foot_back_left" pos="0.121 0 0" size="0.004" rgba="0 0.8 0 1"/>
+                        <site name="contact_back_left" type="sphere" pos="0.114 0 0" size="0.008" rgba="0 0 0 0"/>
+                    </body>
+                </body>
+            </body>
+
+            <!-- ============================================================ -->
+            <!-- FR / front_right -->
+            <!-- ============================================================ -->
+            <body name="coxa_front_right" pos="0.1104 -0.0584 0" euler="0 0 -45">
+                <joint
+                    name="q1_front_right"
+                    type="hinge"
+                    axis="0 0 -1"
+                    ref="0"
+                    limited="true"
+                    range="-90 90"
+                />
+
+                <!-- Coxa collision envelope. Servo/mount mass sits at distal pivot. -->
+                <geom name="coxa_collision_FR" type="capsule"
+                      fromto="0 0 0  0.051 0 0" size="0.014" mass="0"
+                      friction="0.45 0.003 0.0001" rgba="0.55 0.55 0.58 1"/>
+                <geom name="mass_servo_q2_front_right" type="box"
+                      pos="0.051 0 0" size="0.02035 0.00985 0.02145"
+                      mass="0.066922757" contype="0" conaffinity="0"
+                      rgba="0.08 0.08 0.08 1"/>
+
+                <!-- Authored at home q2/femur geometry; ref makes qpos itself remain
+                     the geometric femur angle used by the user's IK. -->
+                <body name="femur_front_right" pos="0.051 0 0" euler="0 -38.204287 0">
+                    <joint
+                        name="q2_front_right"
+                        type="hinge"
+                        axis="0 -1 0"
+                        ref="38.204287"
+                        limited="true"
+                        range="-108 72"
+                    />
+
+                    <geom name="femur_collision_FR" type="capsule"
+                          fromto="0 0 0  0.065 0 0" size="0.017"
+                          mass="0.017519738"
+                          friction="0.45 0.003 0.0001" rgba="0.60 0.60 0.63 1"/>
+                    <geom name="mass_servo_q3_front_right" type="box"
+                          pos="0.065 0 0" size="0.02035 0.00985 0.02145"
+                          mass="0.066922757" contype="0" conaffinity="0"
+                          rgba="0.08 0.08 0.08 1"/>
+
+                    <body name="tibia_front_right" pos="0.065 0 0" euler="0 121.613617 0">
+                        <joint
+                            name="q3_front_right"
+                            type="hinge"
+                            axis="0 -1 0"
+                            ref="-121.613617"
+                            limited="true"
+                            range="-157 23"
+                        />
+
+                        <!-- Tibia mass split into proximal structure and foot assembly
+                             for a more realistic COM than one uniform capsule. -->
+                        <geom name="tibia_collision_FR" type="capsule"
+                              fromto="0 0 0  0.114 0 0" size="0.012"
+                              mass="0.023931751"
+                              friction="0.45 0.003 0.0001" rgba="0.62 0.62 0.65 1"/>
+
+                        <!-- The sphere center is 7 mm before the 121 mm kinematic toe
+                             point, so its distal surface is approximately at 121 mm. -->
+                        <geom name="foot_collision_FR" type="sphere"
+                              pos="0.114 0 0" size="0.007" mass="0.006558906"
+                              friction="1.0 0.015 0.0002" condim="4"
+                              rgba="0.12 0.12 0.12 1"/>
+
+                        <site name="foot_front_right" pos="0.121 0 0" size="0.004" rgba="0 0.8 0 1"/>
+                        <site name="contact_front_right" type="sphere" pos="0.114 0 0" size="0.008" rgba="0 0 0 0"/>
+                    </body>
+                </body>
+            </body>
+
+            <!-- ============================================================ -->
+            <!-- MR / middle_right -->
+            <!-- ============================================================ -->
+            <body name="coxa_middle_right" pos="0.0000 -0.0908 0" euler="0 0 -90">
+                <joint
+                    name="q1_middle_right"
+                    type="hinge"
+                    axis="0 0 -1"
+                    ref="0"
+                    limited="true"
+                    range="-90 90"
+                />
+
+                <!-- Coxa collision envelope. Servo/mount mass sits at distal pivot. -->
+                <geom name="coxa_collision_MR" type="capsule"
+                      fromto="0 0 0  0.051 0 0" size="0.014" mass="0"
+                      friction="0.45 0.003 0.0001" rgba="0.55 0.55 0.58 1"/>
+                <geom name="mass_servo_q2_middle_right" type="box"
+                      pos="0.051 0 0" size="0.02035 0.00985 0.02145"
+                      mass="0.066922757" contype="0" conaffinity="0"
+                      rgba="0.08 0.08 0.08 1"/>
+
+                <!-- Authored at home q2/femur geometry; ref makes qpos itself remain
+                     the geometric femur angle used by the user's IK. -->
+                <body name="femur_middle_right" pos="0.051 0 0" euler="0 -38.200186 0">
+                    <joint
+                        name="q2_middle_right"
+                        type="hinge"
+                        axis="0 -1 0"
+                        ref="38.200186"
+                        limited="true"
+                        range="-102 78"
+                    />
+
+                    <geom name="femur_collision_MR" type="capsule"
+                          fromto="0 0 0  0.065 0 0" size="0.017"
+                          mass="0.017519738"
+                          friction="0.45 0.003 0.0001" rgba="0.60 0.60 0.63 1"/>
+                    <geom name="mass_servo_q3_middle_right" type="box"
+                          pos="0.065 0 0" size="0.02035 0.00985 0.02145"
+                          mass="0.066922757" contype="0" conaffinity="0"
+                          rgba="0.08 0.08 0.08 1"/>
+
+                    <body name="tibia_middle_right" pos="0.065 0 0" euler="0 121.594448 0">
+                        <joint
+                            name="q3_middle_right"
+                            type="hinge"
+                            axis="0 -1 0"
+                            ref="-121.594448"
+                            limited="true"
+                            range="-154 26"
+                        />
+
+                        <!-- Tibia mass split into proximal structure and foot assembly
+                             for a more realistic COM than one uniform capsule. -->
+                        <geom name="tibia_collision_MR" type="capsule"
+                              fromto="0 0 0  0.114 0 0" size="0.012"
+                              mass="0.023931751"
+                              friction="0.45 0.003 0.0001" rgba="0.62 0.62 0.65 1"/>
+
+                        <!-- The sphere center is 7 mm before the 121 mm kinematic toe
+                             point, so its distal surface is approximately at 121 mm. -->
+                        <geom name="foot_collision_MR" type="sphere"
+                              pos="0.114 0 0" size="0.007" mass="0.006558906"
+                              friction="1.0 0.015 0.0002" condim="4"
+                              rgba="0.12 0.12 0.12 1"/>
+
+                        <site name="foot_middle_right" pos="0.121 0 0" size="0.004" rgba="0 0.8 0 1"/>
+                        <site name="contact_middle_right" type="sphere" pos="0.114 0 0" size="0.008" rgba="0 0 0 0"/>
+                    </body>
+                </body>
+            </body>
+
+            <!-- ============================================================ -->
+            <!-- BR / back_right -->
+            <!-- ============================================================ -->
+            <body name="coxa_back_right" pos="-0.1104 -0.0584 0" euler="0 0 -135">
+                <joint
+                    name="q1_back_right"
+                    type="hinge"
+                    axis="0 0 -1"
+                    ref="0"
+                    limited="true"
+                    range="-90 90"
+                />
+
+                <!-- Coxa collision envelope. Servo/mount mass sits at distal pivot. -->
+                <geom name="coxa_collision_BR" type="capsule"
+                      fromto="0 0 0  0.051 0 0" size="0.014" mass="0"
+                      friction="0.45 0.003 0.0001" rgba="0.55 0.55 0.58 1"/>
+                <geom name="mass_servo_q2_back_right" type="box"
+                      pos="0.051 0 0" size="0.02035 0.00985 0.02145"
+                      mass="0.066922757" contype="0" conaffinity="0"
+                      rgba="0.08 0.08 0.08 1"/>
+
+                <!-- Authored at home q2/femur geometry; ref makes qpos itself remain
+                     the geometric femur angle used by the user's IK. -->
+                <body name="femur_back_right" pos="0.051 0 0" euler="0 -38.204287 0">
+                    <joint
+                        name="q2_back_right"
+                        type="hinge"
+                        axis="0 -1 0"
+                        ref="38.204287"
+                        limited="true"
+                        range="-104 76"
+                    />
+
+                    <geom name="femur_collision_BR" type="capsule"
+                          fromto="0 0 0  0.065 0 0" size="0.017"
+                          mass="0.017519738"
+                          friction="0.45 0.003 0.0001" rgba="0.60 0.60 0.63 1"/>
+                    <geom name="mass_servo_q3_back_right" type="box"
+                          pos="0.065 0 0" size="0.02035 0.00985 0.02145"
+                          mass="0.066922757" contype="0" conaffinity="0"
+                          rgba="0.08 0.08 0.08 1"/>
+
+                    <body name="tibia_back_right" pos="0.065 0 0" euler="0 121.613617 0">
+                        <joint
+                            name="q3_back_right"
+                            type="hinge"
+                            axis="0 -1 0"
+                            ref="-121.613617"
+                            limited="true"
+                            range="-154 26"
+                        />
+
+                        <!-- Tibia mass split into proximal structure and foot assembly
+                             for a more realistic COM than one uniform capsule. -->
+                        <geom name="tibia_collision_BR" type="capsule"
+                              fromto="0 0 0  0.114 0 0" size="0.012"
+                              mass="0.023931751"
+                              friction="0.45 0.003 0.0001" rgba="0.62 0.62 0.65 1"/>
+
+                        <!-- The sphere center is 7 mm before the 121 mm kinematic toe
+                             point, so its distal surface is approximately at 121 mm. -->
+                        <geom name="foot_collision_BR" type="sphere"
+                              pos="0.114 0 0" size="0.007" mass="0.006558906"
+                              friction="1.0 0.015 0.0002" condim="4"
+                              rgba="0.12 0.12 0.12 1"/>
+
+                        <site name="foot_back_right" pos="0.121 0 0" size="0.004" rgba="0 0.8 0 1"/>
+                        <site name="contact_back_right" type="sphere" pos="0.114 0 0" size="0.008" rgba="0 0 0 0"/>
+                    </body>
+                </body>
+            </body>
+
+        </body>
+    </worldbody>
+
+    <!-- Adjacent parent/child self-collisions are intentionally left filtered.
+         The simplified collision envelopes overlap at the mechanical pivots; forcing
+         those contacts would create false constraints. Non-adjacent leg/body and
+         inter-leg collisions are still handled dynamically. -->
+
+    <!--
+      MG996R position-servo approximation. Stall torque is archive/datasheet-derived.
+      kp=20 and kv=0.5 are numerical approximations because the internal servo PID
+      gains are not published in the archive. The true 6 V no-load speed limit
+      (7.4799825 rad/s) is stored in <custom>; rate-limit target commands in Python.
+    -->
+    <actuator>
+        <position name="act_q1_front_left" joint="q1_front_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q2_front_left" joint="q2_front_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q3_front_left" joint="q3_front_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q1_middle_left" joint="q1_middle_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q2_middle_left" joint="q2_middle_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q3_middle_left" joint="q3_middle_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q1_back_left" joint="q1_back_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q2_back_left" joint="q2_back_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q3_back_left" joint="q3_back_left"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q1_front_right" joint="q1_front_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q2_front_right" joint="q2_front_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q3_front_right" joint="q3_front_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q1_middle_right" joint="q1_middle_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q2_middle_right" joint="q2_middle_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q3_middle_right" joint="q3_middle_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q1_back_right" joint="q1_back_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q2_back_right" joint="q2_back_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+        <position name="act_q3_back_right" joint="q3_back_right"
+                  kp="20" kv="0.5" inheritrange="1" ctrllimited="true"
+                  forcelimited="true" forcerange="-1.0787315 1.0787315"/>
+    </actuator>
+
+    <!-- Touch sensors are useful when tuning gait: >0 means the foot is loaded. -->
+    <sensor>
+        <touch name="touch_front_left" site="contact_front_left"/>
+        <touch name="touch_middle_left" site="contact_middle_left"/>
+        <touch name="touch_back_left" site="contact_back_left"/>
+        <touch name="touch_front_right" site="contact_front_right"/>
+        <touch name="touch_middle_right" site="contact_middle_right"/>
+        <touch name="touch_back_right" site="contact_back_right"/>
+
+        <!-- Scalar actuator torque/force sensors: useful for detecting proximity
+             to the MG996R stall-torque limit during gait tuning. -->
+        <actuatorfrc name="torque_q1_front_left" actuator="act_q1_front_left"/>
+        <actuatorfrc name="torque_q2_front_left" actuator="act_q2_front_left"/>
+        <actuatorfrc name="torque_q3_front_left" actuator="act_q3_front_left"/>
+        <actuatorfrc name="torque_q1_middle_left" actuator="act_q1_middle_left"/>
+        <actuatorfrc name="torque_q2_middle_left" actuator="act_q2_middle_left"/>
+        <actuatorfrc name="torque_q3_middle_left" actuator="act_q3_middle_left"/>
+        <actuatorfrc name="torque_q1_back_left" actuator="act_q1_back_left"/>
+        <actuatorfrc name="torque_q2_back_left" actuator="act_q2_back_left"/>
+        <actuatorfrc name="torque_q3_back_left" actuator="act_q3_back_left"/>
+        <actuatorfrc name="torque_q1_front_right" actuator="act_q1_front_right"/>
+        <actuatorfrc name="torque_q2_front_right" actuator="act_q2_front_right"/>
+        <actuatorfrc name="torque_q3_front_right" actuator="act_q3_front_right"/>
+        <actuatorfrc name="torque_q1_middle_right" actuator="act_q1_middle_right"/>
+        <actuatorfrc name="torque_q2_middle_right" actuator="act_q2_middle_right"/>
+        <actuatorfrc name="torque_q3_middle_right" actuator="act_q3_middle_right"/>
+        <actuatorfrc name="torque_q1_back_right" actuator="act_q1_back_right"/>
+        <actuatorfrc name="torque_q2_back_right" actuator="act_q2_back_right"/>
+        <actuatorfrc name="torque_q3_back_right" actuator="act_q3_back_right"/>
+    </sensor>
+
+</mujoco>

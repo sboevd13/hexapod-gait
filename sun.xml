@@ -1,0 +1,158 @@
+<mujoco model="leg">
+
+    <compiler angle="degree"/>
+
+    <worldbody>
+
+        <!-- Свет -->
+        <light
+            name="light"
+            pos="0 0 2"
+            dir="0 0 -1"
+            diffuse="1 1 1"
+        />
+
+        <!-- Пол -->
+        <geom
+            name="floor"
+            type="plane"
+            pos="0 0 -0.15"
+            size="2 2 0.1"
+            rgba="0.7 0.7 0.7 1"
+        />
+
+        <body name="coxa" pos="0 0 0.1">
+
+            <joint
+                name="q1"
+                type="hinge"
+                axis="0 0 1"
+                ref="0"
+            />
+
+            <geom
+                type="capsule"
+                fromto="0 0 0   0.1 0 0"
+                size="0.008"
+            />
+
+            <body name="femur" pos="0.1 0 0">
+
+                <joint
+                    name="q2"
+                    type="hinge"
+                    axis="0 -1 0"
+                />
+
+                <geom
+                    type="capsule"
+                    fromto="0 0 0   0.1 0 0"
+                    size="0.008"
+                />
+
+            </body>
+
+        </body>
+
+        <body name="coxatop" pos="0 0 0.1">
+
+            <joint
+                name="q1top"
+                type="hinge"
+                axis="0 0 1"
+                ref="0"
+            />
+
+            <geom
+                type="capsule"
+                fromto="0 0 0   0 0 0.1"
+                size="0.008"
+            />
+
+            <body name="femurtop" pos="0 0 0.1">
+
+                <joint
+                    name="q2top"
+                    type="hinge"
+                    axis="0 -1 0"
+                />
+
+                <geom
+                    type="capsule"
+                    fromto="0 0 0   0 0 0.1"
+                    size="0.008"
+                />
+
+            </body>
+
+        </body>
+
+        <body name="coxaleft" pos="0 0 0.1">
+
+            <joint
+                name="q1left"
+                type="hinge"
+                axis="0 0 1"
+                ref="0"
+            />
+
+            <geom
+                type="capsule"
+                fromto="0 0 0   -0.1 0 0"
+                size="0.008"
+            />
+
+            <body name="femurleft" pos="-0.1 0 0">
+
+                <joint
+                    name="q2left"
+                    type="hinge"
+                    axis="0 -1 0"
+                />
+
+                <geom
+                    type="capsule"
+                    fromto="0 0 0   -0.1 0 0"
+                    size="0.008"
+                />
+
+            </body>
+
+        </body>
+
+        <body name="coxabottom" pos="0 0 0.1">
+
+            <joint
+                name="q1bottom"
+                type="hinge"
+                axis="0 0 1"
+                ref="0"
+            />
+
+            <geom
+                type="capsule"
+                fromto="0 0 0   0 0 -0.1"
+                size="0.008"
+            />
+
+            <body name="femurbottom" pos="0 0 -0.1">
+
+                <joint
+                    name="q2bottom"
+                    type="hinge"
+                    axis="0 -1 0"
+                />
+
+                <geom
+                    type="capsule"
+                    fromto="0 0 0   0 0 -0.1"
+                    size="0.008"
+                />
+
+            </body>
+
+        </body>
+
+    </worldbody>
+
+</mujoco>
